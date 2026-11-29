@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+data/
+logs/
+backups/
+__pycache__/
+*.py[cod]
+*.bak
+*.bak-*
+*.before*
+*.backup*
+*.pre-*
