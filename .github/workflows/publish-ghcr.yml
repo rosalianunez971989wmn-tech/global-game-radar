@@ -64,6 +64,32 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  verify:
+    name: Verify artifact transfer
+    needs: scan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: global-game-radar-image-${{ github.sha }}
+          path: image-artifact
+
+      - name: Verify checksum and image identity
+        run: |
+          set -euo pipefail
+          cd image-artifact
+          sha256sum --check image.tar.sha256
+          docker load --input image.tar
+          EXPECTED="$(cat image-id.txt)"
+          ACTUAL="$(docker image inspect global-game-radar:security-scan --format '{{.Id}}')"
+          test -n "$EXPECTED"
+          test "$EXPECTED" = "$ACTUAL"
+          echo "Artifact checksum and Docker image ID verified"
+
   publish:
     name: Publish scanned image to GHCR
     needs: scan
