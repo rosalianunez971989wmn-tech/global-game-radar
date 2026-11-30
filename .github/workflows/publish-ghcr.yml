@@ -17,12 +17,33 @@ concurrency:
 
 jobs:
   docker:
-    name: Build and publish GHCR image
+    name: Scan, build and publish
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install dependency security scanner
+        run: python -m pip install --upgrade pip-audit
+
+      - name: Audit Python dependencies
+        run: pip-audit -r requirements.txt
+
+      - name: Build local image for security scan
+        run: docker build -t global-game-radar:security-scan .
+
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: image
+          image-ref: global-game-radar:security-scan
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
