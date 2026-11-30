@@ -29,8 +29,8 @@ DAILY_INTERVAL = 24 * 60 * 60
 RETRY_INTERVAL = 60 * 60
 BATCH_SIZE = 100
 
-CATALOG_ZH_INTERVAL = 6 * 60 * 60
-CATALOG_ZH_BATCH_SIZE = 10
+CATALOG_ZH_INTERVAL = 3 * 60 * 60
+CATALOG_ZH_BATCH_SIZE = 20
 CATALOG_ZH_REQUEST_DELAY = 2
 CATALOG_ZH_API = (
     "https://store-content.ak.epicgames.com/api/zh-CN/content/products/"
@@ -344,12 +344,19 @@ async def collect_epic_catalog_chinese_once(db_path):
                      zh_updated_at IS NULL
                   OR julianday(zh_updated_at) <
                      julianday('now', CASE
+                         WHEN zh_error LIKE 'HTTP Error 404:%'
+                             THEN '-7 days'
                          WHEN COALESCE(zh_status, 'pending')='partial'
                              THEN '-3 days'
                          ELSE '-1 day'
                      END)
                  )
-               ORDER BY CASE WHEN status='approved' AND published_at IS NULL THEN 0 ELSE 1 END, id ASC
+               ORDER BY
+                 CASE WHEN status='approved' AND published_at IS NULL
+                      THEN 0 ELSE 1 END,
+                 CASE WHEN zh_updated_at IS NULL THEN 0 ELSE 1 END,
+                 COALESCE(julianday(zh_updated_at), 0) ASC,
+                 id ASC
                LIMIT ?""",
             (CATALOG_ZH_BATCH_SIZE,),
         )
