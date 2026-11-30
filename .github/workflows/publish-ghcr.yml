@@ -33,10 +33,10 @@ jobs:
       - name: Audit Python dependencies
         run: pip-audit -r requirements.txt
 
-      - name: Build local image for security scan
+      - name: Build image once
         run: docker build -t global-game-radar:security-scan .
 
-      - name: Scan Docker image with Trivy
+      - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -47,38 +47,63 @@ jobs:
           vuln-type: os,library
           severity: CRITICAL,HIGH
 
+      - name: Export scanned image
+        run: |
+          set -euo pipefail
+          mkdir -p image-artifact
+          docker image inspect global-game-radar:security-scan --format '{{.Id}}' > image-artifact/image-id.txt
+          docker save global-game-radar:security-scan -o image-artifact/image.tar
+          cd image-artifact
+          sha256sum image.tar > image.tar.sha256
+
+      - name: Upload scanned image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: global-game-radar-image-${{ github.sha }}
+          path: image-artifact/
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
-    name: Publish image to GHCR
+    name: Publish scanned image to GHCR
     needs: scan
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
-      contents: read
       packages: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download scanned image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          persist-credentials: false
+          name: global-game-radar-image-${{ github.sha }}
+          path: image-artifact
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Verify and load image
+        run: |
+          set -euo pipefail
+          cd image-artifact
+          sha256sum --check image.tar.sha256
+          docker load --input image.tar
+          EXPECTED="$(cat image-id.txt)"
+          ACTUAL="$(docker image inspect global-game-radar:security-scan --format '{{.Id}}')"
+          test -n "$EXPECTED"
+          test "$EXPECTED" = "$ACTUAL"
 
-      - name: Log in to GitHub Container Registry
+      - name: Log in to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and publish
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Publish exact scanned image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          SHA_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker tag global-game-radar:security-scan "${IMAGE}:${SHA_TAG}"
+          docker tag global-game-radar:security-scan "${IMAGE}:latest"
+          docker push "${IMAGE}:${SHA_TAG}"
+          docker push "${IMAGE}:latest"
